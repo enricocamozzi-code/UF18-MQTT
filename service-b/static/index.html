@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UF18 MQTT AIoT — Monitoraggio Anomalie in Tempo Reale</title>
+  <meta name="description" content="Dashboard di monitoraggio telemetria IoT e anomaly detection ibrida (Z-Score + IsolationForest) su pipeline MQTT, SQLite e FastAPI.">
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --border: #dfe5ee;
+      --border-strong: #c8d2e0;
+      --text: #16202e;
+      --text-secondary: #526176;
+      --text-muted: #76859b;
+      --accent: #1d4e89;
+      --accent-soft: #eaf1f9;
+      --ok: #0d7a5f;
+      --ok-soft: #e6f5f0;
+      --warn: #b4690e;
+      --warn-soft: #fdf4e5;
+      --danger: #b42334;
+      --danger-soft: #fbecef;
+      --both: #1d4e89;
+      --both-soft: #e8f0fa;
+      --zscore: #8f4f06;
+      --zscore-soft: #fdf1e2;
+      --ml: #0e6f7a;
+      --ml-soft: #e6f5f7;
+      --shadow-sm: 0 1px 2px rgba(22, 32, 46, 0.04), 0 1px 4px rgba(22, 32, 46, 0.03);
+      --radius: 10px;
+      --font-sans: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page-shell {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 20px 44px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 18px 22px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 18px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .brand p {
+      margin: 3px 0 0;
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+    }
+
+    .status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+
+    .badge-mono {
+      font-family: var(--font-mono);
+      font-weight: 500;
+      background: var(--surface-subtle);
+      border-color: var(--border);
+      color: var(--text-secondary);
+    }
+
+    .badge-ok {
+      background: var(--ok-soft);
+      color: var(--ok);
+      border-color: #c2e6da;
+    }
+
+    .badge-warn {
+      background: var(--warn-soft);
+      color: var(--warn);
+      border-color: #f3d8a8;
+    }
+
+    .badge-danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: #f0c2c9;
+    }
+
+    .badge-neutral {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: #c9d9ee;
+    }
+
+    .controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: 4px;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn:hover {
+      background: var(--surface-subtle);
+      border-color: #9fb0c8;
+    }
+
+    .btn:active {
+      background: #edf1f6;
+    }
+
+    .btn-active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-active:hover {
+      background: #174072;
+      border-color: #174072;
+    }
+
+    .section-error {
+      display: none;
+      margin-bottom: 16px;
+      padding: 12px 16px;
+      border-radius: 8px;
+      background: var(--danger-soft);
+      border: 1px solid #ecc2c9;
+      color: var(--danger);
+      font-size: 0.86rem;
+      font-weight: 500;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 16px 14px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-width: 0;
+    }
+
+    .kpi-label {
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 1.6rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--text);
+    }
+
+    .kpi-value.ok { color: var(--ok); }
+    .kpi-value.danger { color: var(--danger); }
+    .kpi-value.warn { color: var(--warn); }
+    .kpi-value.accent { color: var(--accent); }
+
+    .kpi-sub {
+      margin-top: 8px;
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .kpi-matrix {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 4px 10px;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
+    .kpi-matrix span {
+      display: flex;
+      justify-content: space-between;
+      color: var(--text-secondary);
+    }
+
+    .kpi-matrix strong {
+      color: var(--text);
+    }
+
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+    }
+
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-subtle);
+    }
+
+    .panel-header h2 {
+      margin: 0;
+      font-size: 0.94rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text);
+    }
+
+    .panel-meta {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chart-body {
+      padding: 12px 16px 14px;
+    }
+
+    .sparkline-svg {
+      display: block;
+      width: 100%;
+      height: 145px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    thead th {
+      text-align: left;
+      padding: 10px 14px;
+      font-size: 0.73rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 10px 14px;
+      border-bottom: 1px solid #edf1f6;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    tbody tr:hover {
+      background: #f8fafd;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+    }
+
+    .num {
+      text-align: right;
+      font-family: var(--font-mono);
+    }
+
+    th.num {
+      text-align: right;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .pill-both { background: var(--both-soft); color: var(--both); }
+    .pill-zscore { background: var(--zscore-soft); color: var(--zscore); }
+    .pill-ml { background: var(--ml-soft); color: var(--ml); }
+    .pill-tp { background: var(--ok-soft); color: var(--ok); }
+    .pill-fp { background: var(--danger-soft); color: var(--danger); }
+
+    .empty-state {
+      padding: 28px 18px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.88rem;
+    }
+
+    .footer-note {
+      margin-top: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+
+    @media (max-width: 1120px) {
+      .kpi-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 760px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .charts-grid {
+        grid-template-columns: 1fr;
+      }
+      .topbar {
+        padding: 14px 16px;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .kpi-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>UF18 MQTT AIoT — Monitoraggio Anomalie</h1>
+        <p>Pipeline streaming: Simulatore &rarr; Broker MQTT &rarr; Servizio A (Z-Score + IsolationForest) &rarr; Servizio B (SQLite + FastAPI)</p>
+      </div>
+      <div class="status-bar">
+        <span id="badge-mqtt" class="badge badge-warn">MQTT: verifica...</span>
+        <span id="badge-phase" class="badge badge-neutral">Fase: waiting</span>
+        <span id="badge-run" class="badge badge-mono">run_id: —</span>
+        <div class="controls">
+          <button id="btn-auto-refresh" type="button" class="btn btn-active" aria-pressed="true">Auto 2s: ON</button>
+          <button id="btn-refresh" type="button" class="btn">Aggiorna</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="error-banner" class="section-error" role="alert"></div>
+
+    <main>
+      <section class="kpi-grid" aria-label="Indicatori chiave di prestazione">
+        <article class="kpi-card">
+          <div class="kpi-label">Messaggi RAW</div>
+          <div id="kpi-raw" class="kpi-value">0</div>
+          <div id="kpi-rate" class="kpi-sub">Rate: 0.00 Hz</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Perdita Messaggi</div>
+          <div id="kpi-loss" class="kpi-value ok">0.00%</div>
+          <div id="kpi-lost-count" class="kpi-sub">Persi: 0 / 0 attesi</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Anomalie Rilevate</div>
+          <div id="kpi-events" class="kpi-value accent">0</div>
+          <div id="kpi-breakdown" class="kpi-sub">Both 0 · Z 0 · IF 0</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Precision</div>
+          <div id="kpi-precision" class="kpi-value">0.0%</div>
+          <div id="kpi-f1" class="kpi-sub">F1-Score: 0.0%</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Recall</div>
+          <div id="kpi-recall" class="kpi-value">0.0%</div>
+          <div id="kpi-latency" class="kpi-sub">Latenza media: — ms</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Matrice Confusione</div>
+          <div class="kpi-matrix">
+            <span>TP <strong id="cm-tp">0</strong></span>
+            <span>FP <strong id="cm-fp">0</strong></span>
+            <span>FN <strong id="cm-fn">0</strong></span>
+            <span>TN <strong id="cm-tn">0</strong></span>
+          </div>
+          <div id="kpi-seq-range" class="kpi-sub">Seq: —</div>
+        </article>
+      </section>
+
+      <section class="charts-grid" aria-label="Telemetria sensori in tempo reale">
+        <article class="panel">
+          <div class="panel-header">
+            <h2>Temperatura (°C) — Ultimi 50 campioni</h2>
+            <span id="meta-temp" class="panel-meta">min — / max —</span>
+          </div>
+          <div class="chart-body">
+            <svg id="chart-temp" class="sparkline-svg" viewBox="0 0 560 145" preserveAspectRatio="none" role="img" aria-label="Andamento temperatura in tempo reale"></svg>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <h2>Vibrazione RMS (g) — Ultimi 50 campioni</h2>
+            <span id="meta-vib" class="panel-meta">min — / max —</span>
+          </div>
+          <div class="chart-body">
+            <svg id="chart-vib" class="sparkline-svg" viewBox="0 0 560 145" preserveAspectRatio="none" role="img" aria-label="Andamento vibrazione RMS in tempo reale"></svg>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel" aria-label="Ultimi eventi di anomalia rilevati">
+        <div class="panel-header">
+          <h2>Ultimi eventi di anomalia</h2>
+          <span id="events-meta" class="panel-meta">0 record mostrati (max 30)</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Seq</th>
+                <th>Timestamp UTC</th>
+                <th class="num">Temp (°C)</th>
+                <th class="num">Vib (g)</th>
+                <th class="num">Z-Max</th>
+                <th class="num">ML Score</th>
+                <th>Detector</th>
+                <th>Esito / Ground Truth</th>
+              </tr>
+            </thead>
+            <tbody id="events-tbody">
+              <tr>
+                <td colspan="8" class="empty-state">In attesa dei primi eventi di anomalia...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer-note">
+      <span>Endpoint attivi: <code class="mono">/health</code>, <code class="mono">/raw?limit=50</code>, <code class="mono">/events?limit=30</code>, <code class="mono">/stats</code></span>
+      <span id="last-updated">Ultimo aggiornamento: —</span>
+    </footer>
+  </div>
+
+  <script>
+    const REFRESH_INTERVAL_MS = 2000;
+    let autoRefreshEnabled = true;
+    let timerId = null;
+
+    const el = (id) => document.getElementById(id);
+
+    function formatUtcTime(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      return d.toISOString().replace("T", " ").slice(0, 23) + "Z";
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function renderSparkline(svgId, metaId, samples, field, unit, strokeColor, digits) {
+      const svg = el(svgId);
+      const meta = el(metaId);
+      if (!samples || samples.length === 0) {
+        svg.innerHTML = `<text x="280" y="76" text-anchor="middle" fill="#76859b" font-size="13" font-family="sans-serif">In attesa di campioni RAW...</text>`;
+        meta.textContent = "min — / max —";
+        return;
+      }
+
+      const ordered = [...samples].reverse();
+      const values = ordered.map((s) => Number(s[field]));
+      const minVal = Math.min(...values);
+      const maxVal = Math.max(...values);
+      const pad = Math.max((maxVal - minVal) * 0.14, field === "temperature_c" ? 0.5 : 0.015);
+      const lo = minVal - pad;
+      const hi = maxVal + pad;
+      const latest = values[values.length - 1];
+
+      meta.textContent = `ultimo ${latest.toFixed(digits)} ${unit} · min ${minVal.toFixed(digits)} · max ${maxVal.toFixed(digits)}`;
+
+      const W = 560;
+      const H = 145;
+      const padLeft = 46;
+      const padRight = 10;
+      const padTop = 12;
+      const padBottom = 18;
+      const plotW = W - padLeft - padRight;
+      const plotH = H - padTop - padBottom;
+
+      const xAt = (idx) => ordered.length === 1 ? padLeft + plotW / 2 : padLeft + (idx / (ordered.length - 1)) * plotW;
+      const yAt = (v) => padTop + plotH - ((v - lo) / (hi - lo)) * plotH;
+
+      const points = ordered.map((s, i) => `${xAt(i).toFixed(1)},${yAt(Number(s[field])).toFixed(1)}`);
+      const areaPath = `M ${xAt(0).toFixed(1)},${(padTop + plotH).toFixed(1)} L ${points.join(" L ")} L ${xAt(ordered.length - 1).toFixed(1)},${(padTop + plotH).toFixed(1)} Z`;
+
+      const midVal = (lo + hi) / 2;
+      const guideLines = [hi, midVal, lo].map((val) => {
+        const y = yAt(val).toFixed(1);
+        return `
+          <line x1="${padLeft}" y1="${y}" x2="${W - padRight}" y2="${y}" stroke="#e7ecf2" stroke-width="1" />
+          <text x="${padLeft - 6}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end" fill="#76859b" font-size="10" font-family="monospace">${val.toFixed(digits)}</text>
+        `;
+      }).join("");
+
+      const markers = ordered.map((s, i) => {
+        if (!s.ground_truth) return "";
+        const cx = xAt(i).toFixed(1);
+        const cy = yAt(Number(s[field])).toFixed(1);
+        return `<circle cx="${cx}" cy="${cy}" r="3.6" fill="#b42334" stroke="#ffffff" stroke-width="1.2"><title>seq ${escapeHtml(s.seq)}: ${Number(s[field]).toFixed(digits)} ${unit} (${escapeHtml(s.anomaly_type)})</title></circle>`;
+      }).join("");
+
+      const firstSeq = ordered[0].seq;
+      const lastSeq = ordered[ordered.length - 1].seq;
+
+      svg.innerHTML = `
+        <defs>
+          <linearGradient id="grad-${svgId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${strokeColor}" stop-opacity="0.18" />
+            <stop offset="100%" stop-color="${strokeColor}" stop-opacity="0.01" />
+          </linearGradient>
+        </defs>
+        ${guideLines}
+        <path d="${areaPath}" fill="url(#grad-${svgId})" />
+        <polyline fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${points.join(" ")}" />
+        ${markers}
+        <text x="${padLeft}" y="${H - 3}" fill="#76859b" font-size="10" font-family="monospace">seq ${escapeHtml(firstSeq)}</text>
+        <text x="${W - padRight}" y="${H - 3}" text-anchor="end" fill="#76859b" font-size="10" font-family="monospace">seq ${escapeHtml(lastSeq)}</text>
+      `;
+    }
+
+    function detectorPill(detector) {
+      if (detector === "both") return `<span class="pill pill-both">both</span>`;
+      if (detector === "zscore") return `<span class="pill pill-zscore">zscore</span>`;
+      if (detector === "isolation_forest") return `<span class="pill pill-ml">isolation_forest</span>`;
+      return `<span class="pill badge-mono">${escapeHtml(detector)}</span>`;
+    }
+
+    function outcomePill(ev) {
+      if (ev.ground_truth) {
+        return `<span class="pill pill-tp">TP · ${escapeHtml(ev.anomaly_type)}</span>`;
+      }
+      return `<span class="pill pill-fp">FP · none</span>`;
+    }
+
+    function renderStats(stats) {
+      const mqttBadge = el("badge-mqtt");
+      if (stats.mqtt_connected) {
+        mqttBadge.textContent = "MQTT: connesso";
+        mqttBadge.className = "badge badge-ok";
+      } else {
+        mqttBadge.textContent = "MQTT: disconnesso";
+        mqttBadge.className = "badge badge-danger";
+      }
+
+      const phaseBadge = el("badge-phase");
+      const phaseLabel = stats.phase === "monitoring"
+        ? "Fase: monitoring"
+        : stats.phase === "training"
+          ? `Fase: training (${stats.total_raw}/${stats.train_samples})`
+          : "Fase: waiting";
+      phaseBadge.textContent = phaseLabel;
+      phaseBadge.className = stats.phase === "monitoring"
+        ? "badge badge-ok"
+        : stats.phase === "training"
+          ? "badge badge-warn"
+          : "badge badge-neutral";
+
+      el("badge-run").textContent = stats.run_id ? `run_id: ${stats.run_id}` : "run_id: —";
+
+      el("kpi-raw").textContent = Number(stats.total_raw).toLocaleString("it-IT");
+      el("kpi-rate").textContent = `Rate: ${Number(stats.throughput_hz).toFixed(2)} Hz`;
+
+      const lossEl = el("kpi-loss");
+      const lossVal = Number(stats.loss_pct);
+      lossEl.textContent = `${lossVal.toFixed(2)}%`;
+      lossEl.className = `kpi-value ${lossVal < 1.0 ? "ok" : "danger"}`;
+      el("kpi-lost-count").textContent = `Persi: ${stats.lost_messages} / ${stats.expected_raw} attesi`;
+
+      const bd = stats.detector_breakdown || {};
+      el("kpi-events").textContent = Number(stats.total_events).toLocaleString("it-IT");
+      el("kpi-breakdown").textContent = `Both ${bd.both || 0} · Z ${bd.zscore || 0} · IF ${bd.isolation_forest || 0}`;
+
+      el("kpi-precision").textContent = `${(Number(stats.precision) * 100).toFixed(1)}%`;
+      el("kpi-f1").textContent = `F1-Score: ${(Number(stats.f1_score) * 100).toFixed(1)}%`;
+
+      el("kpi-recall").textContent = `${(Number(stats.recall) * 100).toFixed(1)}%`;
+      el("kpi-latency").textContent = stats.avg_detection_latency_ms !== null
+        ? `Latenza media: ${Number(stats.avg_detection_latency_ms).toFixed(1)} ms`
+        : "Latenza media: — ms";
+
+      el("cm-tp").textContent = stats.tp;
+      el("cm-fp").textContent = stats.fp;
+      el("cm-fn").textContent = stats.fn;
+      el("cm-tn").textContent = stats.tn;
+      el("kpi-seq-range").textContent = stats.first_seq !== null
+        ? `Seq: ${stats.first_seq} – ${stats.last_seq}`
+        : "Seq: —";
+    }
+
+    function renderEvents(data) {
+      const tbody = el("events-tbody");
+      const items = data.items || [];
+      el("events-meta").textContent = `${items.length} record mostrati (max 30)`;
+
+      if (items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-state">Nessun evento di anomalia registrato finora (attendi il termine del training).</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = items.map((ev) => `
+        <tr>
+          <td class="mono"><strong>#${escapeHtml(ev.seq)}</strong></td>
+          <td class="mono">${escapeHtml(formatUtcTime(ev.ts_utc))}</td>
+          <td class="num">${Number(ev.temperature_c).toFixed(3)}</td>
+          <td class="num">${Number(ev.vibration_rms).toFixed(4)}</td>
+          <td class="num">${Number(ev.z_max).toFixed(2)}</td>
+          <td class="num">${Number(ev.ml_score).toFixed(4)}</td>
+          <td>${detectorPill(ev.detector)}</td>
+          <td>${outcomePill(ev)}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function refreshAll() {
+      const banner = el("error-banner");
+      try {
+        const [statsRes, eventsRes, rawRes] = await Promise.all([
+          fetch("/stats", { cache: "no-store" }),
+          fetch("/events?limit=30", { cache: "no-store" }),
+          fetch("/raw?limit=50", { cache: "no-store" }),
+        ]);
+
+        if (!statsRes.ok || !eventsRes.ok || !rawRes.ok) {
+          throw new Error(`HTTP ${statsRes.status}/${eventsRes.status}/${rawRes.status}`);
+        }
+
+        const [stats, events, raw] = await Promise.all([
+          statsRes.json(),
+          eventsRes.json(),
+          rawRes.json(),
+        ]);
+
+        banner.style.display = "none";
+        renderStats(stats);
+        renderEvents(events);
+        renderSparkline("chart-temp", "meta-temp", raw.items, "temperature_c", "°C", "#1d4e89", 2);
+        renderSparkline("chart-vib", "meta-vib", raw.items, "vibration_rms", "g", "#0d7a5f", 3);
+        el("last-updated").textContent = `Ultimo aggiornamento: ${formatUtcTime(new Date().toISOString())}`;
+      } catch (err) {
+        banner.textContent = `Errore aggiornamento telemetria: ${err.message}. Nuovo tentativo automatico in corso...`;
+        banner.style.display = "block";
+      }
+    }
+
+    function setAutoRefresh(enabled) {
+      autoRefreshEnabled = enabled;
+      const btn = el("btn-auto-refresh");
+      btn.textContent = enabled ? "Auto 2s: ON" : "Auto 2s: OFF";
+      btn.className = enabled ? "btn btn-active" : "btn";
+      btn.setAttribute("aria-pressed", String(enabled));
+
+      if (timerId !== null) {
+        clearInterval(timerId);
+        timerId = null;
+      }
+      if (enabled) {
+        timerId = setInterval(refreshAll, REFRESH_INTERVAL_MS);
+      }
+    }
+
+    el("btn-auto-refresh").addEventListener("click", () => {
+      setAutoRefresh(!autoRefreshEnabled);
+    });
+
+    el("btn-refresh").addEventListener("click", () => {
+      refreshAll();
+    });
+
+    refreshAll();
+    setAutoRefresh(true);
+  </script>
+</body>
+</html>
